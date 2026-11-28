@@ -1,0 +1,58 @@
+# Testa a cada push na main e monta a imagem sem publicar.
+# Em tag v*, publica ghcr.io/agenciagand/mcp-uazapi com a versão da tag sem o v (nunca latest).
+name: imagem
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  testar-e-publicar:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24.13.1
+
+      - run: npm ci
+      - run: npx tsc
+      - run: npm test
+
+      - name: Versão da imagem
+        id: versao
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            versao="${GITHUB_REF_NAME#v}"
+            pacote="$(node -p "require('./package.json').version")"
+            if [ "$versao" != "$pacote" ]; then
+              echo "Tag $GITHUB_REF_NAME não confere com o package.json ($pacote)"
+              exit 1
+            fi
+            echo "tag=$versao" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=teste-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Login no GHCR
+        if: github.ref_type == 'tag'
+        uses: docker/login-action@v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Montar (e publicar na tag)
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          push: ${{ github.ref_type == 'tag' }}
+          tags: ghcr.io/agenciagand/mcp-uazapi:${{ steps.versao.outputs.tag }}
